@@ -9,6 +9,7 @@ import { useLiveKitContext } from '../context/LiveKitContext';
 import useLiveKit from '../hooks/useLiveKit';
 import useInputCapture from '../hooks/useInputCapture';
 import useLatency from '../hooks/useLatency';
+import useClipboardSync from '../hooks/useClipboardSync';
 import MonitorLayout from './MonitorLayout';
 import { Icons } from './Icons';
 import { colors, fontFamily, fontSize, fontWeight, spacing, borderRadius } from '../theme';
@@ -26,6 +27,7 @@ export default function RemoteView({ token, roomName, onDisconnect }) {
   const { room, monitors, videoTracks, dataChannel, connectionState } = useLiveKit(token, roomName);
   const { latency } = useLatency(dataChannel);
   const { sendInput } = useInputCapture(dataChannel);
+  useClipboardSync(dataChannel);
 
   const handleMouseMove = useCallback((e, monitorId) => {
     const rect = e.currentTarget.getBoundingClientRect();

@@ -6,6 +6,9 @@
 import { useState, useCallback, useEffect } from 'react';
 import { isElectron } from '../env';
 import { api } from '../lib/api';
+import useLiveKit from '../hooks/useLiveKit';
+import useHostBridge from '../hooks/useHostBridge';
+import useLatency from '../hooks/useLatency';
 import { Icons } from './Icons';
 import { colors, fontFamily, fontSize, fontWeight, spacing, borderRadius } from '../theme';
 
@@ -25,6 +28,15 @@ export default function HostPanel({ onBack, onStarted, liveKitToken, roomName })
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
+  // LiveKit connection for host (publish tracks + receive data channel)
+  const { dataChannel, connectionState, publishTracks } = useLiveKit(liveKitToken, roomName);
+
+  // Bridge data channel to Electron native modules (input sim + clipboard)
+  useHostBridge(dataChannel);
+
+  // Latency measurement (responds to client pings)
+  useLatency(dataChannel);
+
   useEffect(() => {
     if (isElectron) {
       window.electronAPI.getMonitors().then((mons) => {
@@ -41,22 +53,30 @@ export default function HostPanel({ onBack, onStarted, liveKitToken, roomName })
       const data = await api.createSession();
       setSession(data.session);
       onStarted(data.token, data.session.roomName);
+      return data;
     } catch (err) {
       setError(err.message);
+      return null;
     } finally {
       setLoading(false);
     }
   }, [onStarted]);
 
   const handleStartSharing = useCallback(async () => {
-    if (!session) {
-      await createSession();
+    let sessionData = session;
+    if (!sessionData) {
+      const result = await createSession();
+      if (!result) return;
+      sessionData = result.session;
     }
+
+    // Start screen capture and publish tracks to LiveKit
     if (isElectron && selectedMonitors.length > 0) {
-      await window.electronAPI.startCapture(selectedMonitors);
+      const captureResults = await window.electronAPI.startCapture(selectedMonitors);
+      await publishTracks(captureResults);
     }
     setSharing(true);
-  }, [session, createSession, selectedMonitors]);
+  }, [session, createSession, selectedMonitors, publishTracks]);
 
   const handleStopSharing = useCallback(async () => {
     try {

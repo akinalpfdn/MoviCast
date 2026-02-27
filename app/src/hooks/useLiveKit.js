@@ -1,27 +1,27 @@
 /**
  * useLiveKit — Facade over the LiveKit client SDK.
- * Manages room connection, track subscriptions, and data channel communication.
- * Used in both host mode (publish) and client mode (subscribe).
+ * Manages room connection, track subscriptions, data channel, and track publishing.
+ * Used in both host mode (publish tracks) and client mode (subscribe to tracks).
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { Room, RoomEvent, DataPacket_Kind } from 'livekit-client';
+import { Room, RoomEvent, Track, LocalVideoTrack } from 'livekit-client';
 import { useLiveKitContext } from '../context/LiveKitContext';
 import { DATA_CHANNEL_TOPIC } from '../lib/constants';
 
 const LIVEKIT_URL = import.meta.env.VITE_LIVEKIT_URL || 'ws://localhost:7880';
 
 /**
- * Connect to a LiveKit room and manage tracks.
+ * Connect to a LiveKit room and manage tracks + data channel.
  * @param {string} token - LiveKit access token
  * @param {string} roomName - Room to join
- * @returns {{ room: Room|null, monitors: Array, videoTracks: Map, dataChannel: object, connectionState: string }}
+ * @returns {{ room: Room|null, monitors: Array, videoTracks: Map, dataChannel: object, connectionState: string, publishTracks: Function }}
  */
 export default function useLiveKit(token, roomName) {
   const roomRef = useRef(null);
   const [connectionState, setConnectionState] = useState('disconnected');
   const [monitors, setMonitors] = useState([]);
   const [videoTracks, setVideoTracks] = useState(new Map());
-  const dataChannelRef = useRef(null);
+  const messageHandlersRef = useRef([]);
   const { onConnected, onDisconnected, onError } = useLiveKitContext();
 
   // Send data via data channel
@@ -37,16 +37,54 @@ export default function useLiveKit(token, roomName) {
     });
   }, []);
 
-  // Receive data handler
+  // Register a data message handler — returns unsubscribe function
+  const onDataMessage = useCallback((handler) => {
+    messageHandlersRef.current.push(handler);
+    return () => {
+      messageHandlersRef.current = messageHandlersRef.current.filter((h) => h !== handler);
+    };
+  }, []);
+
+  // Internal data receive dispatcher
   const onDataReceived = useCallback((payload, participant, kind, topic) => {
     if (topic !== DATA_CHANNEL_TOPIC) return;
 
     try {
       const decoder = new TextDecoder();
       const data = JSON.parse(decoder.decode(payload));
-      dataChannelRef.current?.onMessage?.(data);
+      for (const handler of messageHandlersRef.current) {
+        handler(data);
+      }
     } catch {
       // Ignore malformed data
+    }
+  }, []);
+
+  // Publish captured screen tracks to room (host mode)
+  const publishTracks = useCallback(async (captureResults) => {
+    const room = roomRef.current;
+    if (!room) return;
+
+    for (const result of captureResults) {
+      // In Electron, getUserMedia with chromeMediaSourceId captures a specific monitor
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          mandatory: {
+            chromeMediaSource: 'desktop',
+            chromeMediaSourceId: result.sourceId,
+          },
+        },
+      });
+
+      const videoTrack = stream.getVideoTracks()[0];
+      const localTrack = new LocalVideoTrack(videoTrack);
+
+      await room.localParticipant.publishTrack(localTrack, {
+        name: `monitor-${result.monitorId}`,
+        source: Track.Source.ScreenShare,
+        metadata: JSON.stringify(result.metadata),
+      });
     }
   }, []);
 
@@ -62,15 +100,17 @@ export default function useLiveKit(token, roomName) {
     roomRef.current = room;
     setConnectionState('connecting');
 
-    // Track subscribed — extract monitor metadata
+    // Track subscribed — extract monitor metadata (client mode)
     room.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
       if (track.kind === 'video') {
-        const metadata = JSON.parse(publication.trackInfo?.metadata || '{}');
+        let metadata = {};
+        try {
+          metadata = JSON.parse(publication.trackInfo?.metadata || '{}');
+        } catch { /* use defaults */ }
         const monitorId = metadata.monitorId || publication.trackSid;
 
         setMonitors((prev) => {
-          const exists = prev.find((m) => m.id === monitorId);
-          if (exists) return prev;
+          if (prev.find((m) => m.id === monitorId)) return prev;
           return [...prev, {
             id: monitorId,
             width: metadata.width || 1920,
@@ -89,10 +129,12 @@ export default function useLiveKit(token, roomName) {
       }
     });
 
-    // Track unsubscribed
     room.on(RoomEvent.TrackUnsubscribed, (track, publication) => {
       if (track.kind === 'video') {
-        const metadata = JSON.parse(publication.trackInfo?.metadata || '{}');
+        let metadata = {};
+        try {
+          metadata = JSON.parse(publication.trackInfo?.metadata || '{}');
+        } catch { /* use defaults */ }
         const monitorId = metadata.monitorId || publication.trackSid;
 
         setMonitors((prev) => prev.filter((m) => m.id !== monitorId));
@@ -104,10 +146,8 @@ export default function useLiveKit(token, roomName) {
       }
     });
 
-    // Data received
     room.on(RoomEvent.DataReceived, onDataReceived);
 
-    // Connection state changes
     room.on(RoomEvent.Connected, () => {
       setConnectionState('connected');
       onConnected();
@@ -126,7 +166,6 @@ export default function useLiveKit(token, roomName) {
       setConnectionState('connected');
     });
 
-    // Connect
     room.connect(LIVEKIT_URL, token).catch((err) => {
       setConnectionState('error');
       onError(err);
@@ -138,15 +177,10 @@ export default function useLiveKit(token, roomName) {
     };
   }, [token, roomName, onConnected, onDisconnected, onError, onDataReceived]);
 
-  // Expose data channel interface
   const dataChannel = {
     send: sendData,
-    onMessage: null, // Set by consumers
-    _ref: dataChannelRef,
+    onMessage: onDataMessage,
   };
-
-  // Allow consumers to register message handlers
-  dataChannelRef.current = dataChannel;
 
   return {
     room: roomRef.current,
@@ -154,5 +188,6 @@ export default function useLiveKit(token, roomName) {
     videoTracks,
     dataChannel,
     connectionState,
+    publishTracks,
   };
 }

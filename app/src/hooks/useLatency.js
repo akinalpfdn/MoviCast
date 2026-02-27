@@ -1,6 +1,7 @@
 /**
  * useLatency — Measures round-trip time via data channel ping/pong.
  * Sends periodic pings and measures the time until pong response.
+ * Also responds to incoming pings with pongs (host side).
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { MESSAGE_TYPES } from '../lib/constants';
@@ -9,7 +10,7 @@ const PING_INTERVAL_MS = 3000;
 
 /**
  * Measures RTT latency via data channel ping/pong.
- * @param {object} dataChannel - Data channel object with send() and onMessage
+ * @param {object} dataChannel - Data channel with send() and onMessage()
  * @returns {{ latency: number|null }}
  */
 export default function useLatency(dataChannel) {
@@ -17,29 +18,25 @@ export default function useLatency(dataChannel) {
   const pingTimeRef = useRef(null);
   const intervalRef = useRef(null);
 
-  // Handle incoming pong messages
   const handleMessage = useCallback((data) => {
+    // Received pong — calculate RTT
     if (data.type === MESSAGE_TYPES.PONG && pingTimeRef.current) {
       const rtt = performance.now() - pingTimeRef.current;
       setLatency(Math.round(rtt));
       pingTimeRef.current = null;
     }
 
-    // If we receive a ping, respond with pong (host side)
+    // Received ping — respond with pong (host side)
     if (data.type === MESSAGE_TYPES.PING && dataChannel?.send) {
       dataChannel.send({ type: MESSAGE_TYPES.PONG, timestamp: data.timestamp });
     }
   }, [dataChannel]);
 
   useEffect(() => {
-    if (!dataChannel) return;
+    if (!dataChannel?.onMessage) return;
 
-    // Register message handler
-    const prevHandler = dataChannel.onMessage;
-    dataChannel.onMessage = (data) => {
-      handleMessage(data);
-      prevHandler?.(data);
-    };
+    // Register handler via new subscribe API
+    const unsub = dataChannel.onMessage(handleMessage);
 
     // Send periodic pings
     intervalRef.current = setInterval(() => {
@@ -53,8 +50,8 @@ export default function useLatency(dataChannel) {
     }, PING_INTERVAL_MS);
 
     return () => {
+      unsub();
       clearInterval(intervalRef.current);
-      dataChannel.onMessage = prevHandler;
     };
   }, [dataChannel, handleMessage]);
 

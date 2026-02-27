@@ -9,6 +9,7 @@ import Login from './components/Login';
 import Dashboard from './components/Dashboard';
 import HostPanel from './components/HostPanel';
 import ClientConnect from './components/ClientConnect';
+import ErrorBoundary from './components/ErrorBoundary';
 import { colors, fontFamily } from './theme';
 
 const RemoteView = lazy(() => import('./components/RemoteView'));
@@ -63,6 +64,7 @@ export default function App() {
   };
 
   return (
+    <ErrorBoundary>
     <div style={containerStyle}>
       {screen === SCREENS.DASHBOARD && (
         <Dashboard
@@ -94,6 +96,7 @@ export default function App() {
         </Suspense>
       )}
     </div>
+    </ErrorBoundary>
   );
 }
 
