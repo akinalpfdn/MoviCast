@@ -1,0 +1,14 @@
+# Optional: Docker Compose for backend deployment.
+# Run alongside an existing LiveKit server.
+version: "3.8"
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "${PORT:-8080}:8080"
+    env_file:
+      - ./backend/.env
+    restart: unless-stopped

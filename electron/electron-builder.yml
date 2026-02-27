@@ -1,0 +1,13 @@
+appId: com.movicast.app
+productName: moviCast
+directories:
+  output: ../release
+files:
+  - "**/*"
+  - "!node_modules/.cache"
+win:
+  target: nsis
+  icon: ../docs/icon.png
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
