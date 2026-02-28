@@ -18,6 +18,7 @@ type Config struct {
 	LiveKitURL       string
 	LiveKitAPIKey    string
 	LiveKitAPISecret string
+	StaticDir        string
 }
 
 // Load reads environment variables and returns a validated Config.
@@ -41,6 +42,7 @@ func Load() (*Config, error) {
 		LiveKitURL:       os.Getenv("LIVEKIT_URL"),
 		LiveKitAPIKey:    os.Getenv("LIVEKIT_API_KEY"),
 		LiveKitAPISecret: os.Getenv("LIVEKIT_API_SECRET"),
+		StaticDir:        os.Getenv("STATIC_DIR"),
 	}
 
 	if err := cfg.validate(); err != nil {

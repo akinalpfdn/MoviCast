@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -67,6 +68,21 @@ func main() {
 	authGroup.GET("/session", sessionHandler.Get)
 	authGroup.DELETE("/session", sessionHandler.Delete)
 	authGroup.POST("/session/refresh", sessionHandler.RefreshKey)
+
+	// Serve React app static files (built app/dist/)
+	staticDir := cfg.StaticDir
+	if staticDir == "" {
+		staticDir = filepath.Join("..", "app", "dist")
+	}
+	if _, err := os.Stat(staticDir); err == nil {
+		router.Static("/assets", filepath.Join(staticDir, "assets"))
+		router.StaticFile("/", filepath.Join(staticDir, "index.html"))
+		// SPA fallback: serve index.html for non-API, non-asset routes
+		router.NoRoute(func(c *gin.Context) {
+			c.File(filepath.Join(staticDir, "index.html"))
+		})
+		slog.Info("serving static files", "dir", staticDir)
+	}
 
 	// Start server
 	addr := fmt.Sprintf(":%d", cfg.Port)
